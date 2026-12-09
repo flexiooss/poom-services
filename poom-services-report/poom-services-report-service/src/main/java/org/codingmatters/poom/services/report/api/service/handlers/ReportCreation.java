@@ -1,6 +1,10 @@
 package org.codingmatters.poom.services.report.api.service.handlers;
 
+import com.fasterxml.jackson.core.JsonFactory;
+import com.fasterxml.jackson.core.JsonGenerator;
+import okhttp3.MediaType;
 import okhttp3.Request;
+import okhttp3.RequestBody;
 import okhttp3.Response;
 import org.codingmatters.poom.services.logging.CategorizedLogger;
 import org.codingmatters.poom.services.report.api.ReportsPostRequest;
@@ -15,8 +19,7 @@ import org.codingmatters.rest.api.client.okhttp.HttpClientWrapper;
 import org.codingmatters.rest.api.client.okhttp.OkHttpClientWrapper;
 
 import java.io.IOException;
-import java.io.UnsupportedEncodingException;
-import java.net.URLEncoder;
+import java.io.StringWriter;
 import java.time.LocalDateTime;
 import java.util.Optional;
 import java.util.concurrent.ExecutorService;
@@ -24,16 +27,24 @@ import java.util.function.Function;
 
 public class ReportCreation implements Function<ReportsPostRequest, ReportsPostResponse> {
     static private final CategorizedLogger log = CategorizedLogger.getLogger(ReportCreation.class);
+    static private final MediaType JSON = MediaType.get("application/json; charset=utf-8");
 
     private final ReportStore store;
     private final HttpClientWrapper client = OkHttpClientWrapper.build();
 
     private final ExecutorService callbackPool;
     private final Optional<String> callbackUrl;
+    private final Optional<String> callbackBearer;
+    private final JsonFactory jsonFactory = new JsonFactory();
 
     public ReportCreation(ReportStore store, Optional<String> callbackUrl, ExecutorService callbackPool) {
+        this(store, callbackUrl, Optional.empty(), callbackPool);
+    }
+
+    public ReportCreation(ReportStore store, Optional<String> callbackUrl, Optional<String> callbackBearer, ExecutorService callbackPool) {
         this.store = store;
         this.callbackUrl = callbackUrl;
+        this.callbackBearer = callbackBearer != null ? callbackBearer : Optional.empty();
         this.callbackPool = callbackPool;
     }
 
@@ -78,43 +89,64 @@ public class ReportCreation implements Function<ReportsPostRequest, ReportsPostR
 
     }
 
-    private void notify(Report report) {
-        if(this.callbackUrl.isPresent()) {
-            try {
-                String url = this.callbackUrl.get();
-                url += "?" + this.queryParameter("name", report.name());
-                url += "&" + this.queryParameter("version", report.version());
-                url += "&" + this.queryParameter("main-class", report.mainClass());
-                url += "&" + this.queryParameter("container-id", report.containerId());
-                url += "&" + this.queryParameter("start", this.formatted(report.start()));
-                url += "&" + this.queryParameter("end", this.formatted(report.end()));
-                url += "&" + this.queryParameter("exit-status", report.exitStatus());
-                url += "&" + this.queryParameter("has-dump", report.hasDump().toString());
-                url += "&" + this.queryParameter("reported-at", this.formatted(report.reportedAt()));
-
-
-                Response response = this.client.execute(new Request.Builder()
-                        .url(url)
-                        .build());
-                if(response.code() == 200) {
-                    log.info("notified report to {}", url);
-                } else {
-                    log.error("error notifying to {}, response was {}", url, response);
-                }
-            } catch (IOException e) {
-                log.error("error while notifying report to " + this.callbackUrl.get(), e);
-            }
-        } else {
+    /**
+     * @return true when the callback url has been notified with a 2xx status
+     */
+    boolean notify(Report report) {
+        if(! this.callbackUrl.isPresent()) {
             log.debug("not notifying report as no callback url defined");
+            return false;
+        }
+        String url = this.callbackUrl.get();
+        try {
+            Request.Builder request = new Request.Builder()
+                    .url(url)
+                    .post(RequestBody.create(this.callbackBody(report), JSON));
+            this.callbackBearer.ifPresent(bearer -> request.header("Authorization", "Bearer " + bearer));
+
+            try(Response response = this.client.execute(request.build())) {
+                if(response.isSuccessful()) {
+                    log.info("notified report to {}", url);
+                    return true;
+                }
+                log.error("error notifying report to {}, response status was {}", url, response.code());
+                return false;
+            }
+        } catch (IOException e) {
+            log.error("error while notifying report to " + url, e);
+            return false;
+        }
+    }
+
+    /**
+     * Null values are omitted : the callback receives only the properties actually reported.
+     */
+    private String callbackBody(Report report) throws IOException {
+        StringWriter body = new StringWriter();
+        try(JsonGenerator generator = this.jsonFactory.createGenerator(body)) {
+            generator.writeStartObject();
+            this.writeIfNotNull(generator, "name", report.name());
+            this.writeIfNotNull(generator, "version", report.version());
+            this.writeIfNotNull(generator, "main-class", report.mainClass());
+            this.writeIfNotNull(generator, "container-id", report.containerId());
+            this.writeIfNotNull(generator, "start", this.formatted(report.start()));
+            this.writeIfNotNull(generator, "end", this.formatted(report.end()));
+            this.writeIfNotNull(generator, "exit-status", report.exitStatus());
+            this.writeIfNotNull(generator, "has-dump", report.hasDump() != null ? report.hasDump().toString() : null);
+            this.writeIfNotNull(generator, "reported-at", this.formatted(report.reportedAt()));
+            generator.writeEndObject();
+        }
+        return body.toString();
+    }
+
+    private void writeIfNotNull(JsonGenerator generator, String name, String value) throws IOException {
+        if(value != null) {
+            generator.writeStringField(name, value);
         }
     }
 
     private String formatted(LocalDateTime date) {
         return date != null ? date.format(Processor.Formatters.DATETIMEONLY.formatter) : null;
-    }
-
-    private String queryParameter(String name, String value) throws UnsupportedEncodingException {
-        return String.format("%s=%s", name, URLEncoder.encode(value, "UTF-8"));
     }
 
     private OptionalReportsPostResponse validate(ReportsPostRequest request) {
