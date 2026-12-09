@@ -19,18 +19,23 @@ public class ServiceReportService {
 
     static public final String STORAGE_FOLDER = "STORAGE_FOLDER";
     /**
-     * CALLBACK_URL will be GETed with the following query parameters :
-     *     name: name
-     *     version: version
-     *     main-class: main-class
-     *     container-id: container-id
-     *     start: start
-     *     end: end
-     *     exit-status: exit-status
-     *     has-dump: has-dump
-     *     reported-at: reported-at
+     * CALLBACK_URL will be POSTed with a JSON object (Content-Type: application/json) whose string properties are
+     * (properties with no value are omitted) :
+     *     name
+     *     version
+     *     main-class
+     *     container-id
+     *     start
+     *     end
+     *     exit-status
+     *     has-dump
+     *     reported-at
      */
     public static final String CALLBACK_URL = "CALLBACK_URL";
+    /**
+     * Optional. When set, the callback request is sent with an "Authorization: Bearer {CALLBACK_BEARER}" header.
+     */
+    public static final String CALLBACK_BEARER = "CALLBACK_BEARER";
     public static final String CALLBACK_POOL_SIZE = "CALLBACK_POOL_SIZE";
 
     static public void main(String[] args) {
@@ -59,6 +64,7 @@ public class ServiceReportService {
         Env.optional(CALLBACK_URL)
                 .ifPresent(var -> {
                     serviceReportApiHandlersFactory.callbackUrl(Optional.of(var.asString()));
+                    serviceReportApiHandlersFactory.callbackBearer(Env.optional(CALLBACK_BEARER).map(Env.Var::asString));
                     serviceReportApiHandlersFactory.callbackPool(Executors.newFixedThreadPool(
                             Env.optional(CALLBACK_POOL_SIZE).orElse(Env.Var.value("1")).asInteger()
                     ));

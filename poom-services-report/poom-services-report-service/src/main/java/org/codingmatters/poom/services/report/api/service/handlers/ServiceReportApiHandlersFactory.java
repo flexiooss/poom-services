@@ -10,6 +10,7 @@ public class ServiceReportApiHandlersFactory {
 
     private final ReportStore store;
     private Optional<String> callbackUrl = Optional.empty();
+    private Optional<String> callbackBearer = Optional.empty();
     private ExecutorService callbackPool;
 
     public ServiceReportApiHandlersFactory(ReportStore store) {
@@ -18,6 +19,11 @@ public class ServiceReportApiHandlersFactory {
 
     public ServiceReportApiHandlersFactory callbackUrl(Optional<String> callbackUrl) {
         this.callbackUrl = callbackUrl;
+        return this;
+    }
+
+    public ServiceReportApiHandlersFactory callbackBearer(Optional<String> callbackBearer) {
+        this.callbackBearer = callbackBearer;
         return this;
     }
 
@@ -31,6 +37,7 @@ public class ServiceReportApiHandlersFactory {
                 .reportsPostHandler(new ReportCreation(
                         store,
                         this.callbackUrl,
+                        this.callbackBearer,
                         this.callbackPool == null && this.callbackUrl.isPresent() ?
                                 Executors.newFixedThreadPool(1) :
                                 this.callbackPool
